@@ -23,6 +23,8 @@ https://weibo.com/1197780522/LwOVxaMdO
 ## 字体授权
 https://fontworks.co.jp/products/evamatisse/
 
+再利用需自行购买字体授权。
+
 ## 衍生
 - [gemini-decision-1 投票表决](https://github.com/Mikamiteru10/magi-decision)
 
