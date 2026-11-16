@@ -30,105 +30,124 @@ const randAll = _=>{
     $('.code').innerHTML = 100 + Math.floor(Math.random() * 600);
 };
 
+const soundLevel = .22;
 let sound = true;
 const soundEl = $('.sound');
 soundEl.onclick = e=>{
     e.stopPropagation();
     sound = !sound;
     soundEl.setAttribute('data-text',sound?'ON':'OFF');
+    if(!sound) stopAll();
+    if(audioCtx) soundOutput.gain.setTargetAtTime(sound ? soundLevel : 0, audioCtx.currentTime, .005);
 };
 soundEl.setAttribute('data-text',sound?'ON':'OFF');
 
-
-
-// https://codepen.io/jonoliver/pen/NoawPv
-// https://tomhazledine.com/web-audio-delay/
-
-// https://mdn.github.io/webaudio-examples/step-sequencer/
-let play = _=>{
-    startWebAudio();
-    play()
-};
-let stopAll = _=>{};
-let playOscillator = _=>{}
-
+const AudioContext = window.AudioContext || window.webkitAudioContext;
 let audioCtx;
+let soundInput;
+let soundOutput;
+let pulseWave;
+let activeSound;
 
-let osc;
-let lfo;    
-let VCO;
-let carrierVolume;
-AudioContext = (window.AudioContext||window.webkitAudioContext);
-let load = _=>{
-    // startWebAudio = _=>{};
+function loadAudio(){
     audioCtx = new AudioContext();
-    
-    audioCtx.addEventListener('close',e=>{
-        console.log('close')
-    })
+    soundInput = audioCtx.createGain();
+    soundOutput = audioCtx.createGain();
+    soundOutput.gain.value = soundLevel;
+    soundInput.connect(soundOutput);
+    soundOutput.connect(audioCtx.destination);
 
-    carrierVolume = audioCtx.createGain();
-    carrierVolume.gain.linearRampToValueAtTime(.5, 0);
-    carrierVolume.connect(audioCtx.destination);
+    // 三个奇次谐波保留方波的脉冲感，并让边缘更平滑。
+    pulseWave = audioCtx.createPeriodicWave(
+        new Float32Array(6),
+        new Float32Array([0, 1, 0, .27, 0, .1])
+    );
+
+    const sampleRate = audioCtx.sampleRate;
+    const impulse = audioCtx.createBuffer(2, Math.round(sampleRate * .3), sampleRate);
+    const preDelay = Math.round(sampleRate * .012);
+    for(let channel = 0; channel < impulse.numberOfChannels; channel++){
+        const samples = impulse.getChannelData(channel);
+        for(let i = preDelay; i < samples.length; i++){
+            samples[i] = (Math.random() * 2 - 1) * Math.exp(-24 * (i - preDelay) / sampleRate);
+        }
+    }
+
+    const reverb = audioCtx.createConvolver();
+    reverb.buffer = impulse;
+    const reverbFilter = audioCtx.createBiquadFilter();
+    reverbFilter.type = 'lowpass';
+    reverbFilter.frequency.value = 3200;
+    const reverbLevel = audioCtx.createGain();
+    reverbLevel.gain.value = .15;
+    soundInput.connect(reverbFilter);
+    reverbFilter.connect(reverb);
+    reverb.connect(reverbLevel);
+    reverbLevel.connect(soundOutput);
 }
-let startWebAudio = _=>{
-    play = function () {
-        if(!audioCtx){
-            load();
-        }
-        osc = audioCtx.createOscillator();
-        osc.type = 'sine';
-        osc.frequency.value = 2080;
-        
-        lfo = audioCtx.createOscillator();
-        lfo.type = 'square';
-        lfo.frequency.value = exMode?30:10;
-    
-        lfo.connect(carrierVolume.gain);
-        osc.connect(carrierVolume);//.connect(audioCtx.destination);
-        lfo.start(0);
-        osc.start(0);
-        // carrierVolume.gain.linearRampToValueAtTime(.1, 0);
-    }
-    
-    playOscillator = (hz = 3400)=>{
-        if(!audioCtx){
-            load();
-        }
-    
-        VCO = audioCtx.createOscillator();
-        VCO.frequency.value = hz;
-        VCO.connect(carrierVolume);
-        VCO.start(0);
-        VCO.stop(audioCtx.currentTime + .8);
-        // carrierVolume.gain.linearRampToValueAtTime(.1, 0);
-    }
-    stopAll = _=> {
-        try{
-            osc.stop(0);
-            lfo.stop(0);
-        }catch(e){}
-        try{
-            VCO.stop(audioCtx.currentTime);
-        }catch(e){}
-        // audioCtx = null;
-    }
-};
-document.addEventListener('visibilitychange',e=>{
-    // console.log(document['hidden'])
-    if( document['hidden'] ){
-        stopAll();
-        try{
-            audioCtx.close();
-            audioCtx = null;
-        }catch(e){}
+
+function playSound(hz, pulseRate = 0){
+    if(!AudioContext) return;
+    if(!audioCtx) loadAudio();
+
+    const now = audioCtx.currentTime;
+    const stopTime = pulseRate ? Infinity : now + .8;
+    const oscillator = audioCtx.createOscillator();
+    oscillator.frequency.value = hz;
+    const envelope = audioCtx.createGain();
+    envelope.gain.value = 0;
+    envelope.gain.setTargetAtTime(pulseRate ? 1 : .75, now, .005);
+
+    let pulse;
+    if(pulseRate){
+        pulse = audioCtx.createOscillator();
+        pulse.setPeriodicWave(pulseWave);
+        pulse.frequency.value = pulseRate;
+        const depth = audioCtx.createGain();
+        depth.gain.value = .42;
+        const modulation = audioCtx.createGain();
+        modulation.gain.value = .54;
+        pulse.connect(depth);
+        depth.connect(modulation.gain);
+        oscillator.connect(modulation);
+        modulation.connect(envelope);
+        pulse.start(now);
     }else{
-        
+        oscillator.connect(envelope);
+        envelope.gain.setTargetAtTime(0, now + .58, .03);
     }
-})
-// document.addEventListener('touchstart',startWebAudio,{
-//     once:true
-// })
+    envelope.connect(soundInput);
+
+    const voice = { oscillator, pulse, envelope, stopTime };
+    activeSound = voice;
+    oscillator.onended = ()=>{
+        envelope.disconnect();
+        if(activeSound === voice) activeSound = null;
+    };
+    oscillator.start(now);
+    if(!pulse) oscillator.stop(stopTime);
+}
+
+function stopAll(){
+    if(!activeSound) return;
+
+    const { oscillator, pulse, envelope, stopTime } = activeSound;
+    activeSound = null;
+    const now = audioCtx.currentTime;
+    envelope.gain.cancelScheduledValues(now);
+    envelope.gain.setTargetAtTime(0, now, .005);
+    const fadeEnd = now + .035;
+    oscillator.stop(Math.min(stopTime, fadeEnd));
+    if(pulse) pulse.stop(fadeEnd);
+}
+
+document.addEventListener('visibilitychange',()=>{
+    if(document.hidden && audioCtx){
+        activeSound = null;
+        audioCtx.close();
+        audioCtx = null;
+    }
+});
 if(!AudioContext){
     soundEl.setAttribute('data-text','ERR');
 }
@@ -149,9 +168,9 @@ const one = _=>{
     if(sound){
         stopAll();
         if(voteStatus === 'voted'){
-            playOscillator(reject?3400:2000);
+            playSound(reject?3400:2000);
         }else{
-            play();
+            playSound(2080, exMode?30:10);
         }
     }
     
@@ -202,6 +221,7 @@ window.onkeydown = e=>{
 //reset
 $('.reset').onclick = e=>{
     e.stopPropagation();
+    stopAll();
     bodyEl.removeAttribute('data-status');
 }
 
