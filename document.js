@@ -64,12 +64,12 @@ function loadAudio(){
     );
 
     const sampleRate = audioCtx.sampleRate;
-    const impulse = audioCtx.createBuffer(2, Math.round(sampleRate * .3), sampleRate);
+    const impulse = audioCtx.createBuffer(2, Math.round(sampleRate * .65), sampleRate);
     const preDelay = Math.round(sampleRate * .012);
     for(let channel = 0; channel < impulse.numberOfChannels; channel++){
         const samples = impulse.getChannelData(channel);
         for(let i = preDelay; i < samples.length; i++){
-            samples[i] = (Math.random() * 2 - 1) * Math.exp(-24 * (i - preDelay) / sampleRate);
+            samples[i] = (Math.random() * 2 - 1) * Math.exp(-11 * (i - preDelay) / sampleRate);
         }
     }
 
@@ -170,7 +170,7 @@ const one = _=>{
         if(voteStatus === 'voted'){
             playSound(reject?3400:2000);
         }else{
-            playSound(2080, exMode?30:10);
+            playSound(2200, exMode?30:10);
         }
     }
     
